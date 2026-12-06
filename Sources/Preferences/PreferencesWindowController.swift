@@ -266,10 +266,7 @@ private struct HotkeysPane: View {
     var body: some View {
         Section {
             ForEach(HotkeyAction.allCases, id: \.self) { action in
-                LabeledContent(action.title) {
-                    HotkeyRecorderView(action: action)
-                        .moliGlassPill()
-                }
+                HotkeyRecorderRow(action: action)
             }
         }
     }
@@ -398,23 +395,47 @@ private extension View {
 
 // MARK: - Hotkey Recorder (NSViewRepresentable wrapping AppKit)
 
-private struct HotkeyRecorderView: NSViewRepresentable {
+private struct HotkeyRecorderRow: View {
     let action: HotkeyAction
+    @State private var combo: KeyCombo?
+
+    init(action: HotkeyAction) {
+        self.action = action
+        _combo = State(initialValue: HotkeyManager.shared.combo(for: action))
+    }
+
+    var body: some View {
+        LabeledContent(action.title) {
+            HStack {
+                HotkeyRecorderView(combo: combo, onCapture: setCombo)
+                    .moliGlassPill()
+                Button(L10n.text(.clearShortcut)) { setCombo(nil) }
+                    .disabled(combo == nil)
+                    .accessibilityLabel("\(L10n.text(.clearShortcut)) · \(action.title)")
+            }
+        }
+    }
+
+    private func setCombo(_ combo: KeyCombo?) {
+        self.combo = combo
+        HotkeyManager.shared.setCombo(combo, for: action)
+    }
+}
+
+private struct HotkeyRecorderView: NSViewRepresentable {
+    let combo: KeyCombo?
+    let onCapture: (KeyCombo?) -> Void
 
     func makeNSView(context: Context) -> HotkeyRecorderButton {
-        let button = HotkeyRecorderButton(combo: HotkeyManager.shared.combo(for: action))
+        let button = HotkeyRecorderButton(combo: combo)
         button.onBeginRecording = { HotkeyManager.shared.pauseAll() }
-        button.onCapture = { combo in
-            HotkeyManager.shared.setCombo(combo, for: action)
-            HotkeyManager.shared.resumeAll()
-        }
         button.onCancelRecording = { HotkeyManager.shared.resumeAll() }
         return button
     }
 
     func updateNSView(_ nsView: HotkeyRecorderButton, context: Context) {
-        // Sync combo from manager (e.g. after reset)
-        nsView.setCombo(HotkeyManager.shared.combo(for: action))
+        nsView.onCapture = onCapture
+        nsView.setCombo(combo)
     }
 }
 
@@ -565,7 +586,12 @@ private final class HotkeyRecorderButton: NSButton {
     }
 
     func setCombo(_ combo: KeyCombo?) {
+        guard self.combo != combo else { return }
         self.combo = combo
+        if isRecording {
+            isRecording = false
+            resetBorder()
+        }
         updateTitle()
     }
 }

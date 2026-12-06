@@ -85,17 +85,20 @@ final class MenuBarController: NSObject, NSMenuDelegate {
     }
 
     private func configureShortcutDisplay(for item: NSMenuItem, action: HotkeyAction, baseTitle: String) {
-        let combo = HotkeyManager.shared.combo(for: action)
         item.title = baseTitle
+        item.toolTip = nil
+        guard let combo = HotkeyManager.shared.combo(for: action) else {
+            item.keyEquivalent = ""
+            item.keyEquivalentModifierMask = []
+            return
+        }
         item.keyEquivalentModifierMask = combo.modifiers
 
         if let keyEquivalent = keyEquivalentString(for: combo) {
             item.keyEquivalent = keyEquivalent
-            item.toolTip = nil
         } else {
             item.keyEquivalent = ""
             item.title = "\(baseTitle) (\(combo.description))"
-            item.toolTip = nil
         }
     }
 

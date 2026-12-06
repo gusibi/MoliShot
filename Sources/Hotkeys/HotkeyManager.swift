@@ -50,22 +50,27 @@ enum HotkeyAction: String, CaseIterable {
 }
 
 final class HotkeyManager {
-    static let shared = HotkeyManager()
+    static let shared = HotkeyManager(userDefaults: .standard)
 
     private var hotkeys: [HotkeyAction: HotKey] = [:]
     private let eventTapMonitor = EventTapHotkeyMonitor()
-    private let userDefaults = UserDefaults.standard
+    private let userDefaults: UserDefaults
     private let storagePrefix = "hotkey."
+    private let disabledMarker = "disabled"
     private(set) var registrationMode: HotkeyRegistrationMode = .fallbackHotKey
 
-    private init() {}
+    init(userDefaults: UserDefaults) {
+        self.userDefaults = userDefaults
+    }
 
     func registerDefaults() {
         registerConfiguredHotkeys()
     }
 
     func registerConfiguredHotkeys() {
-        let combos = Dictionary(uniqueKeysWithValues: HotkeyAction.allCases.map { ($0, combo(for: $0)) })
+        let combos = Dictionary(uniqueKeysWithValues: HotkeyAction.allCases.compactMap { action in
+            combo(for: action).map { (action, $0) }
+        })
         eventTapMonitor.stop()
         unregisterFallbackHotkeys()
 
@@ -87,9 +92,13 @@ final class HotkeyManager {
         NotificationCenter.default.post(name: .hotkeyRegistrationModeDidChange, object: nil)
     }
 
-    func combo(for action: HotkeyAction) -> KeyCombo {
+    func combo(for action: HotkeyAction) -> KeyCombo? {
         for key in storageKeys(for: action) {
-            if let dictionary = userDefaults.dictionary(forKey: key),
+            let value = userDefaults.object(forKey: key)
+            if value as? String == disabledMarker {
+                return nil
+            }
+            if let dictionary = value as? [String: Any],
                let combo = KeyCombo(dictionary: dictionary) {
                 return combo
             }
@@ -102,7 +111,7 @@ final class HotkeyManager {
         if let newCombo {
             userDefaults.set(newCombo.dictionary, forKey: key)
         } else {
-            userDefaults.removeObject(forKey: key)
+            userDefaults.set(disabledMarker, forKey: key)
         }
         for legacyKey in storageKeys(for: action).dropFirst() {
             userDefaults.removeObject(forKey: legacyKey)
@@ -112,7 +121,7 @@ final class HotkeyManager {
     }
 
     func displayString(for action: HotkeyAction) -> String {
-        combo(for: action).description
+        combo(for: action)?.description ?? ""
     }
 
     func pauseAll() {

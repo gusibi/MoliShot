@@ -638,6 +638,7 @@ enum L10nKey {
     case keepRecentScreenshots
     case pressShortcut
     case recordShortcut
+    case clearShortcut
     case hotkeyRecorderHint
     case noScreenshotsYet
     case delete
@@ -845,6 +846,7 @@ enum L10n {
         case .keepRecentScreenshots: return "Keep recent screenshots"
         case .pressShortcut: return "Press shortcut"
         case .recordShortcut: return "Record shortcut"
+        case .clearShortcut: return "Clear shortcut"
         case .hotkeyRecorderHint: return "Click, then press a new shortcut. ⎋ cancels, ⌫ clears."
         case .noScreenshotsYet: return "No screenshots yet."
         case .delete: return "Delete"
@@ -998,6 +1000,7 @@ enum L10n {
         case .keepRecentScreenshots: return "保留最近截图"
         case .pressShortcut: return "按下快捷键"
         case .recordShortcut: return "录制快捷键"
+        case .clearShortcut: return "清除快捷键"
         case .hotkeyRecorderHint: return "点击后按下新快捷键；⎋ 取消，⌫ 清除"
         case .noScreenshotsYet: return "还没有截图。"
         case .delete: return "删除"
