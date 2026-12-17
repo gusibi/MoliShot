@@ -23,6 +23,19 @@ final class HistoryWindowController: NSWindowController, NSCollectionViewDataSou
         HistoryStore.shared.onChange = { [weak self] in
             DispatchQueue.main.async { self?.reload() }
         }
+        HistoryStore.shared.onEntryUpdated = { [weak self] id in
+            DispatchQueue.main.async {
+                guard let self,
+                      let index = HistoryStore.shared.entries.firstIndex(where: { $0.id == id }) else { return }
+                let path = IndexPath(item: index, section: 0)
+                if self.collectionView.numberOfItems(inSection: 0) > index {
+                    self.collectionView.reloadItems(at: [path])
+                }
+                if QLPreviewPanel.sharedPreviewPanelExists(), QLPreviewPanel.shared()?.isVisible == true {
+                    QLPreviewPanel.shared()?.reloadData()
+                }
+            }
+        }
         NotificationCenter.default.addObserver(self, selector: #selector(languageDidChange), name: .appLanguageDidChange, object: nil)
         setupUI()
         reload()
@@ -109,8 +122,15 @@ final class HistoryWindowController: NSWindowController, NSCollectionViewDataSou
         let entry = HistoryStore.shared.entries[indexPath.item]
         item.configure(with: entry)
         item.onOpen = { [weak self] in
-            guard let self = self, let image = HistoryStore.shared.image(for: entry) else { return }
-            AppCoordinator.shared.openEditor(with: image, title: AppCoordinator.screenshotTitle(for: entry.timestamp))
+            guard let self,
+                  let state = HistoryStore.shared.editState(for: entry) else { return }
+            AppCoordinator.shared.openEditor(
+                with: state.baseImage,
+                title: AppCoordinator.screenshotTitle(for: entry.timestamp),
+                historyEntryID: entry.id,
+                restoredAnnotations: state.annotations,
+                restoredCropRect: state.cropRect
+            )
             _ = self
         }
         item.onDelete = { HistoryStore.shared.delete(entry) }

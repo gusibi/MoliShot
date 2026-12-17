@@ -34,15 +34,16 @@ enum AnnotationClipboard {
         return try? encoder.encode(entries)
     }
 
-    /// Decode a JSON blob back to annotations, each with a fresh UUID so
-    /// pasted copies never collide with originals.
-    static func decode(_ data: Data) -> [Annotation] {
+    /// Decode a JSON blob back to annotations. Pasted copies get a fresh UUID
+    /// so they never collide with originals; sidecar/history restores pass
+    /// `assigningNewIDs: false` to keep stable annotation identity.
+    static func decode(_ data: Data, assigningNewIDs: Bool = true) -> [Annotation] {
         let decoder = JSONDecoder()
         guard let entries = try? decoder.decode([Entry].self, from: data) else { return [] }
         var result: [Annotation] = []
         for entry in entries {
             guard let ann = make(type: entry.type, from: entry.payload, decoder: decoder) else { continue }
-            result.append(ann.withNewId())
+            result.append(assigningNewIDs ? ann.withNewId() : ann)
         }
         return result
     }

@@ -6,6 +6,7 @@ enum AppSettings {
     private static let historyLimitKey = "historyLimit"
     private static let saveFormatKey = "saveFormat"
     private static let jpegQualityKey = "jpegQuality"
+    private static let backdropPresetKey = "backdropPreset"
 
     static let minHistoryLimit = 1
     static let maxHistoryLimit = 500
@@ -44,6 +45,15 @@ enum AppSettings {
 
     static func clampedHistoryLimit(_ value: Int) -> Int {
         min(max(value, minHistoryLimit), maxHistoryLimit)
+    }
+
+    static var backdropPreset: BackdropPreset {
+        get {
+            guard let raw = UserDefaults.standard.string(forKey: backdropPresetKey),
+                  let preset = BackdropPreset(rawValue: raw) else { return .none }
+            return preset
+        }
+        set { UserDefaults.standard.set(newValue.rawValue, forKey: backdropPresetKey) }
     }
 
     static var launchesAtLogin: Bool {

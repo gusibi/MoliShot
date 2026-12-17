@@ -88,11 +88,22 @@ final class EditorView: NSView {
 
     private var history = HistoryStack<EditorState>()
 
-    init(image: NSImage) {
+    init(image: NSImage, annotations: [Annotation] = [], cropRect: NSRect? = nil) {
         self.baseImage = image
-        super.init(frame: NSRect(origin: .zero, size: image.size))
+        self.annotations = annotations
+        self.cropRect = cropRect
+        let restoredMax = annotations.compactMap { ($0 as? NumberAnnotation)?.number }.max() ?? 0
+        self.numberCounter = restoredMax + 1
+        let frameSize = cropRect?.size ?? image.size
+        super.init(frame: NSRect(origin: .zero, size: frameSize))
         wantsLayer = true
         history.push(snapshot())  // baseline state
+    }
+
+    /// Committed crop rect (nil while none is applied or while the crop modal
+    /// is still in progress). Used by the history persistence bridge.
+    var committedCropRect: NSRect? {
+        cropMode ? nil : cropRect
     }
 
     // MARK: - History

@@ -82,8 +82,8 @@ final class AppCoordinator {
     }
 
     func handleCapturedImage(_ image: NSImage) {
-        HistoryStore.shared.store(image: image)
-        let editor = openEditor(with: image)
+        let entry = HistoryStore.shared.store(image: image)
+        let editor = openEditor(with: image, historyEntryID: entry?.id)
         if pendingAccessibilityNotice {
             pendingAccessibilityNotice = false
             UserDefaults.standard.set(true, forKey: Self.accessibilityNoticeKey)
@@ -92,10 +92,20 @@ final class AppCoordinator {
     }
 
     @discardableResult
-    func openEditor(with image: NSImage, title: String? = nil) -> EditorWindowController {
-        let controller = EditorWindowController(image: image, title: title ?? Self.screenshotTitle(), onClose: { [weak self] editor in
-            self?.editors.removeAll { $0 === editor }
-        })
+    func openEditor(with image: NSImage, title: String? = nil,
+                    historyEntryID: UUID? = nil,
+                    restoredAnnotations: [Annotation] = [],
+                    restoredCropRect: NSRect? = nil) -> EditorWindowController {
+        let controller = EditorWindowController(
+            image: image,
+            title: title ?? Self.screenshotTitle(),
+            historyEntryID: historyEntryID,
+            restoredAnnotations: restoredAnnotations,
+            restoredCropRect: restoredCropRect,
+            onClose: { [weak self] editor in
+                self?.editors.removeAll { $0 === editor }
+            }
+        )
         editors.append(controller)
         NSApp.activate(ignoringOtherApps: true)
         controller.showWindow(nil)

@@ -5,6 +5,14 @@ final class EditorWindowController: NSWindowController, NSWindowDelegate, Editor
     private let editorView: EditorView
     private let onClose: (EditorWindowController) -> Void
     private let onAddToShelf: (NSImage) throws -> Void
+    private let historyEntryID: UUID?
+    private let historyStore: HistoryStore
+    private let originalBaseImage: NSImage
+    private var historySaveWorkItem: DispatchWorkItem?
+    private var isSavingHistory = false
+    private var backdrop: BackdropPreset
+    private var backdropButton: NSButton?
+    private var backdropPopover: NSPopover?
 
     private let scrollView = NSScrollView()
     private let clipView = CenteringClipView()
@@ -44,12 +52,20 @@ final class EditorWindowController: NSWindowController, NSWindowDelegate, Editor
     private var sliderValueRestoreItem: DispatchWorkItem?
 
     init(image: NSImage, title: String,
+         historyEntryID: UUID? = nil,
+         historyStore: HistoryStore = .shared,
+         restoredAnnotations: [Annotation] = [],
+         restoredCropRect: NSRect? = nil,
          onAddToShelf: @escaping (NSImage) throws -> Void = { try AppCoordinator.shared.addToShelf($0) },
          onClose: @escaping (EditorWindowController) -> Void) {
-        self.editorView = EditorView(image: image)
+        self.editorView = EditorView(image: image, annotations: restoredAnnotations, cropRect: restoredCropRect)
         self.onClose = onClose
         self.onAddToShelf = onAddToShelf
-        self.lastImageSize = image.size
+        self.historyEntryID = historyEntryID
+        self.historyStore = historyStore
+        self.originalBaseImage = image
+        self.backdrop = AppSettings.backdropPreset
+        self.lastImageSize = restoredCropRect?.size ?? image.size
 
         let size = EditorWindowController.fitSize(for: image.size)
         let window = NSWindow(
@@ -280,6 +296,10 @@ final class EditorWindowController: NSWindowController, NSWindowDelegate, Editor
             outputGroup.removeArrangedSubview($0)
             $0.removeFromSuperview()
         }
+        let backdrop = compactToolbarButton(title: BackdropText.title, symbol: "photo.on.rectangle.angled", action: #selector(showBackdropPopover(_:)))
+        backdropButton = backdrop
+        outputGroup.addArrangedSubview(backdrop)
+        updateBackdropButton()
         outputGroup.addArrangedSubview(compactToolbarButton(title: ShelfText.add, symbol: "tray.and.arrow.down", action: #selector(addToShelf(_:)), shortcut: "⌘↩"))
         outputGroup.addArrangedSubview(compactToolbarButton(title: L10n.text(.ocr), symbol: "text.viewfinder", action: #selector(runOCR)))
         let clear = compactToolbarButton(title: L10n.text(.clear), symbol: "trash", action: #selector(clearTap))
@@ -845,16 +865,55 @@ final class EditorWindowController: NSWindowController, NSWindowDelegate, Editor
     }
 
     @objc private func copyImage() {
-        let image = editorView.renderFinalImage()
+        let image = renderExportImage()
         NSPasteboard.general.writeImage(image)
-        showTransientStatus(L10n.text(.copiedToClipboard))
+        showTransientStatus(backdrop.isEnabled ? BackdropText.copied(backdrop) : L10n.text(.copiedToClipboard))
+    }
+
+    // MARK: - Backdrop
+
+    /// Final output for export-time consumers: raw annotated image, or framed
+    /// on the chosen backdrop. OCR and pin keep using `renderFinalImage()`.
+    private func renderExportImage() -> NSImage {
+        let image = editorView.renderFinalImage()
+        return backdrop.isEnabled ? BackgroundRenderer.render(image: image, preset: backdrop) : image
+    }
+
+    @objc private func showBackdropPopover(_ sender: NSButton) {
+        if let existing = backdropPopover, existing.isShown {
+            existing.close()
+            return
+        }
+        let popover = NSPopover()
+        popover.behavior = .transient
+        let picker = BackdropPickerViewController(
+            sourceImage: editorView.renderFinalImage(),
+            selected: backdrop,
+            onSelect: { [weak self] preset in self?.applyBackdrop(preset) }
+        )
+        popover.contentViewController = picker
+        popover.contentSize = picker.preferredContentSize
+        popover.show(relativeTo: sender.bounds, of: sender, preferredEdge: .maxY)
+        backdropPopover = popover
+    }
+
+    private func applyBackdrop(_ preset: BackdropPreset) {
+        backdrop = preset
+        AppSettings.backdropPreset = preset
+        updateBackdropButton()
+        showTransientStatus(BackdropText.applied(preset))
+    }
+
+    private func updateBackdropButton() {
+        backdropButton?.contentTintColor = backdrop.isEnabled ? .controlAccentColor : nil
+        backdropButton?.toolTip = backdrop.isEnabled ? "\(BackdropText.title)  \(backdrop.title)" : BackdropText.title
     }
 
     @objc func addToShelf(_ sender: Any?) {
         // A pending crop must be resolved before taking the final snapshot.
         if editorView.cropMode, !editorView.applyCropModal() { return }
         do {
-            try onAddToShelf(editorView.renderFinalImage())
+            try onAddToShelf(renderExportImage())
             close()
         } catch {
             showTransientStatus(error.localizedDescription, duration: 4)
@@ -863,7 +922,7 @@ final class EditorWindowController: NSWindowController, NSWindowDelegate, Editor
 
     @objc private func saveImage() {
         do {
-            let url = try AppSettings.save(image: editorView.renderFinalImage(), prefix: "Screenshot")
+            let url = try AppSettings.save(image: renderExportImage(), prefix: "Screenshot")
             showTransientStatus(L10n.text(.saved, url.lastPathComponent), duration: 3)
         } catch {
             showTransientStatus(L10n.text(.saveFailed, error.localizedDescription), duration: 4)
@@ -872,7 +931,7 @@ final class EditorWindowController: NSWindowController, NSWindowDelegate, Editor
 
     @objc private func uploadImage() {
         showTransientStatus(L10n.text(.uploadInProgress), autoClear: false)
-        let image = editorView.renderFinalImage()
+        let image = renderExportImage()
         UploadService.shared.upload(image: image) { [weak self] result in
             DispatchQueue.main.async {
                 switch result {
@@ -991,12 +1050,47 @@ final class EditorWindowController: NSWindowController, NSWindowDelegate, Editor
         }
     }
     func editorViewDidChangeContent(_ view: EditorView) {
+        scheduleHistorySave()
         if !lastImageSize.equalTo(view.effectiveSize) {
             lastImageSize = view.effectiveSize
             fitWindowToImage()
         } else {
             updateStatusLabel()
         }
+    }
+
+    // MARK: - History persistence
+
+    /// Debounced write of the annotated composite into the history entry so
+    /// drags don't re-render/re-encode on every mouse event.
+    private func scheduleHistorySave() {
+        guard historyEntryID != nil, !isSavingHistory else { return }
+        historySaveWorkItem?.cancel()
+        let work = DispatchWorkItem { [weak self] in self?.saveHistoryNow() }
+        historySaveWorkItem = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.4, execute: work)
+    }
+
+    private func saveHistoryNow() {
+        historySaveWorkItem = nil
+        guard let historyEntryID, !isSavingHistory else { return }
+        isSavingHistory = true
+        defer { isSavingHistory = false }
+        // Resolve any pending text edit first so its content is in the render.
+        let rendered = editorView.renderFinalImage()
+        historyStore.updateAnnotations(
+            for: historyEntryID,
+            renderedImage: rendered,
+            baseImage: originalBaseImage,
+            annotations: editorView.annotations,
+            cropRect: editorView.committedCropRect
+        )
+    }
+
+    private func flushHistorySave() {
+        guard let work = historySaveWorkItem else { return }
+        work.cancel()
+        saveHistoryNow()
     }
     func editorViewDidChangeTool(_ view: EditorView) {
         refreshToolButtons()
@@ -1050,6 +1144,7 @@ final class EditorWindowController: NSWindowController, NSWindowDelegate, Editor
     }
 
     func windowWillClose(_ notification: Notification) {
+        flushHistorySave()
         if let monitor = eventMonitor {
             NSEvent.removeMonitor(monitor)
             eventMonitor = nil
